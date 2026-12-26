@@ -25,9 +25,13 @@ It makes at most 3 attempts.
 ## Tech stack
 Python, LangGraph, Gemini 3.5 Flash-Lite, Docker, GitHub Actions, pytest
 
+
 ## Results
-8/8 bugs fixed on the first attempt, 12.1s average (see `results.md`).
-These are small, hand-written single-file bugs.
+13/13 bugs fixed on the first attempt, 12.0s average (see `results.md`):
+8 single-file and 5 two-file bugs, all small and hand-written.
+
+In one two-file case the agent patched the calling file instead of
+the root cause: passing tests do not guarantee the best fix.
 
 ## Project structure
 | File | Purpose |
