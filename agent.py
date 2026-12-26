@@ -5,6 +5,7 @@ from locator import find_broken_file
 from fixer import propose_fix
 from verify import check_fix
 from pr import open_pr
+from guard import check_patch
 
 class State(TypedDict):
     log: str
@@ -23,6 +24,11 @@ def fix(s):
     return {"code": code, "attempts": s["attempts"] + 1}
 
 def verify(s):
+    try:
+        check_patch(s["code"], f"demo/{s['file']}")
+    except (ValueError, SyntaxError) as e:
+        print("Patch rejected:", e)
+        return {"passed": False, "log": f"{s['log']}\nPATCH REJECTED: {e}"}
     ok, out = check_fix(s["code"], filename=s["file"])
     return {"passed": ok, "log": f"{out}\nPREVIOUS ATTEMPT:\n{s['code']}"}
 
