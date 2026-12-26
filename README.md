@@ -1,132 +1,134 @@
-﻿# Mini GPT and Inference Engine
+﻿# Self-Healing CI Agent
  
-A character-level GPT written in PyTorch from the attention head upwards, trained on Tiny Shakespeare, with a KV cache, int8 weight quantization and a streaming web demo. It uses no model API.
- 
-![Demo](docs/demo.png)
+An AI agent that reacts to failing Python tests. It finds the broken file, proposes a fix, checks the patch against safety rules, verifies it in a network-isolated Docker sandbox and opens a pull request for a human to review.
  
 ## Contents
-- [Goals](#goals)
+- [Why this project](#why-this-project)
 - [Architecture](#architecture)
-- [Model and training](#model-and-training)
-- [Inference engine](#inference-engine)
-- [Results](#results)
+- [How it works](#how-it-works)
+- [Tech stack](#tech-stack)
 - [Project structure](#project-structure)
 - [Setup](#setup)
+- [Results](#results)
 - [Challenges and fixes](#challenges-and-fixes)
 - [Limitations](#limitations)
 - [Future improvements](#future-improvements)
  
-## Goals
-Understand how a language model works internally, then make its inference faster and smaller, and measure the effect of each change.
+## Why this project
+A red build interrupts a developer, even when the fix is one line. An LLM can suggest a fix, but a suggestion alone is not trustworthy. This project focuses on the engineering around the model: verification, safety limits, retries, measurement and human review.
  
 ## Architecture
 ```mermaid
 flowchart TD
-  A[Characters] --> B[Token + position embeddings]
-  B --> C[Transformer block x4]
-  C --> D[LayerNorm]
-  D --> E[Linear head: 65 logits]
-  E --> F[Temperature and top-k sampling]
+  A[Push or manual trigger] --> B[Run pytest]
+  B -->|pass| Z[Nothing to do]
+  B -->|fail| C[Locate broken file]
+  C --> D[Generate fix]
+  D --> E{Guardrails}
+  E -->|rejected| F{Attempts left?}
+  E -->|ok| G[Docker sandbox tests]
+  G -->|fail| F
+  F -->|yes| D
+  F -->|no| H[Give up]
+  G -->|pass| I[Branch, commit, pull request]
 ```
-Each block:
-```
-x = x + MultiHeadAttention(LayerNorm(x))
-x = x + FeedForward(LayerNorm(x))
-```
-- **Self-attention:** queries are compared with keys, scaled, masked and used to weight values.
-- **Causal mask:** a position cannot see future characters.
-- **Residual connections and LayerNorm:** keep training stable.
  
-## Model and training
-| Setting | Value |
+## How it works
+1. **Detect.** `runner.py` runs pytest and captures the output.
+2. **Locate.** `locator.py` shows the model the source files and the failure log. The answer must be one of the known non-test files, otherwise it is rejected.
+3. **Fix.** `fixer.py` asks the model for the full corrected file.
+4. **Guard.** `guard.py` rejects patches that edit a test file, contain invalid syntax, remove a function or change more than 20 diff lines.
+5. **Verify.** `verify.py` copies the project to a temporary folder, applies the patch and runs pytest in Docker with `--network none`.
+6. **Retry.** A LangGraph loop feeds the failure or rejection back to the model, for at most 3 attempts.
+7. **Propose.** `pr.py` creates a branch and opens a pull request. Nothing is merged automatically.
+ 
+### Agent state
+The LangGraph state holds the failure log, project folder, chosen file, latest patch, pass flag and attempt count.
+ 
+## Tech stack
+| Area | Technology |
 |---|---|
-| Dataset | Tiny Shakespeare, 1,115,394 characters |
-| Split | 90% train, 10% validation |
-| Vocabulary | 65 characters |
-| Embedding size | 128 |
-| Heads / layers | 4 / 4 |
-| Context window | 64 characters |
-| Parameters | about 0.8 million |
-| Optimizer | AdamW, learning rate 0.001 |
-| Batch size / steps | 32 / 5000 |
-| Hardware | free Google Colab T4 GPU |
- 
-Validation loss started around 4.37 (close to random guessing) and reached **1.569**.
- 
-Sample output:
-```
-ROMEO:
-What cars die the evils? Married they are better,
-```
-The model learned play layout and character names. Sentences often do not make sense.
- 
-## Inference engine
-### KV cache
-Without a cache, every new character recomputes keys and values for the whole context. With it, they are stored per head and only the new character is processed. A test confirms that cached and full forward passes give matching outputs. Once the 64-character window is full, generation falls back to the full window.
- 
-### int8 quantization
-Each row of every weight matrix is stored as 8-bit integers plus a scale factor. Weights are converted back to float32 before use, so this **reduces file size, not inference time or runtime memory**.
- 
-### Sampling and serving
-Temperature controls randomness, and top-k (in `generate.py`) limits choices to the most likely characters. FastAPI streams characters to a web page as they are generated.
- 
-## Results
-| Measure | Before | After |
-|---|---|---|
-| CPU generation speed (KV cache) | 27 tokens/s | 69 tokens/s (2.6x) |
-| Model file size (int8) | 3.56 MB | 0.98 MB (72% smaller) |
-| Validation loss (int8) | 1.5667 | 1.5663 |
- 
-Speed was measured on an i3 laptop with 8 GB RAM.
+| Language | Python 3.13 |
+| Orchestration | LangGraph |
+| Model | Gemini 3.5 Flash-Lite |
+| Sandbox | Docker (`python:3.13-slim`) |
+| Testing | pytest |
+| Automation | GitHub Actions, GitHub REST API |
  
 ## Project structure
 | Path | Purpose |
 |---|---|
-| `download_data.py` | Downloads the dataset |
-| `tokenizer.py` | Character tokenizer |
-| `dataset.py` | Train/validation batches |
-| `model.py` | Attention, blocks, GPT, KV cache |
-| `train.py` | Training loop and checkpoints |
-| `generate.py` | Sampling |
-| `benchmark.py` | Cache speed test |
-| `quantize.py`, `compare.py` | Quantization and quality check |
-| `app.py`, `static/` | Streaming API and web page |
-| `tests/` | Cache, tokenizer and quantization tests |
-| `training_log.txt` | Colab training log |
+| `agent.py` | LangGraph workflow |
+| `runner.py` | Runs tests and captures logs |
+| `locator.py` | Finds the broken file |
+| `fixer.py` | Model calls with timeout and retries |
+| `guard.py` | Patch safety rules |
+| `verify.py` | Sandbox verification |
+| `pr.py` | Branch and pull request |
+| `evaluate.py` | Benchmark runner |
+| `make_cases.py`, `make_hard_cases.py` | Generate benchmark bugs |
+| `sandbox/Dockerfile` | Test image |
+| `demo/` | Intentionally broken example project |
+| `benchmarks/` | Benchmark cases |
+| `tests/` | Guardrail unit tests |
+| `.github/workflows/heal.yml` | CI workflow |
  
 ## Setup
+Requirements: Python 3.13, Docker, Git, a Gemini API key and a GitHub fine-grained token (Contents and Pull requests: read and write).
+ 
 ```bash
-git clone https://github.com/Aman-Dev101/mini-gpt.git
-cd mini-gpt
+git clone https://github.com/Aman-Dev101/Self-healing-CI-agent.git
+cd Self-healing-CI-agent
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-python download_data.py
-python train.py --steps 5000     # GPU recommended
-python generate.py
-uvicorn app:app                  # http://127.0.0.1:8000
-python -m pytest tests
+docker build -t ci-sandbox sandbox
 ```
-The trained weights (`gpt.pt`) are not in the repository, so train first.
+Create `.env`:
+```
+GEMINI_API_KEY=your_key
+GITHUB_TOKEN=your_token
+```
+Run:
+```bash
+python agent.py              # fix the demo project and open a PR
+python evaluate.py           # benchmark
+python -m pytest tests       # unit tests
+```
+ 
+### In GitHub Actions
+Add the `GEMINI_API_KEY` repository secret, give workflows read and write permission, and allow Actions to create pull requests. The workflow runs on pushes to `demo/**` or manually.
+ 
+## Results
+| Benchmark | Fixed |
+|---|---|
+| Single-file bugs | 8/8 |
+| Two-file bugs | 5/5 |
+| **Total** | **13/13, all on the first attempt, 12.0s average** |
+ 
+See `results.md`. All cases are small and hand-written, so this is not evidence of performance on large real codebases.
+ 
+**An honest observation:** in the `hard_stock` case the bug was planted in `store.py`, but the agent patched the caller, `shop.py`. The tests passed, yet the root cause remained. Passing tests do not guarantee the best fix, which is why a human reviews every PR.
  
 ## Challenges and fixes
 | Problem | Cause | Fix |
 |---|---|---|
-| `ImportError: GPT` on Colab | Latest `model.py` was not committed | Committed, pushed and re-cloned |
-| NumPy warning from PyTorch | NumPy not installed | Added it to requirements |
-| Position errors are easy to make with a cache | New tokens need the correct position index | Offset positions by cache length and test against the full pass |
-| Cache cannot slide past the context window | Position embeddings are fixed to the window | Fall back to full recomputation |
+| "client has been closed" | A temporary API client was cleaned up before the request | Keep the client in a variable |
+| 503 and 504 errors, long hangs | Model overloaded and no time limit | 60s timeout, retry with backoff, lighter model |
+| Locator chose the test file | Prompt was too open | Restrict the answer to an allowed list and validate it |
+| Benchmark measured a copy of the logic | Evaluation had its own fix loop | Benchmark the real agent graph |
+| All cases errored after that refactor | A variable was undefined in a graph node | Rewrote the node functions |
  
 ## Limitations
-- Character-level, so text is often not meaningful
-- 64-character context
-- Small training set in a single style
-- Cache helps only until the window is full
-- Quantization saves storage only
+- Fixes one file per run
+- CI targets the `demo/` project only
+- Sends source code to an external model API
+- The sandbox isolates test runs, not the whole workflow
+- Benchmarks are small
  
 ## Future improvements
-- BPE tokenizer and a 256-character context
-- Rotary position embeddings with a sliding cache
-- int8 matrix multiplication for a real speed gain
-- Request batching
-- Docker image and hosted demo
+- Multi-file patches
+- Run against any repository through configuration
+- Root-cause checks with extra hidden tests
+- Benchmark on real open-source bugs
+- Track token usage and cost per fix
