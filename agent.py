@@ -1,3 +1,4 @@
+from pr import open_pr
 from typing import TypedDict
 from langgraph.graph import StateGraph, START, END
 from runner import run_tests
@@ -33,3 +34,5 @@ if __name__ == "__main__":
     if not passed:
         r = app.invoke({"log": log, "code": "", "passed": False, "attempts": 0})
         print("Fixed" if r["passed"] else "Gave up", "after", r["attempts"], "attempt(s)")
+        if r["passed"]:
+            print(open_pr(r["code"]))
