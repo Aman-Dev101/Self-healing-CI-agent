@@ -1,12 +1,12 @@
-| Case | Result |
-|---|---|
-| add_item | fixed (attempt 1) |
-| average | fixed (attempt 1) |
-| factorial | fixed (attempt 1) |
-| is_even | fixed (attempt 1) |
-| largest | fixed (attempt 1) |
-| merge | fixed (attempt 1) |
-| reverse | fixed (attempt 1) |
-| roman | fixed (attempt 1) |
+| Case | Result | Attempts | Seconds |
+|---|---|---|---|
+| add_item | fixed | 1 | 14.7 |
+| average | fixed | 1 | 9.8 |
+| factorial | fixed | 1 | 11.1 |
+| is_even | fixed | 1 | 9.1 |
+| largest | fixed | 1 | 10.5 |
+| merge | fixed | 1 | 8.1 |
+| reverse | fixed | 1 | 15.9 |
+| roman | fixed | 1 | 17.4 |
 
-Fixed 8/8
+Fixed 8/8, average 12.1s per bug

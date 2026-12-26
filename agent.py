@@ -1,3 +1,4 @@
+from guard import check_patch
 from typing import TypedDict
 from langgraph.graph import StateGraph, START, END
 from runner import run_tests
@@ -5,7 +6,6 @@ from locator import find_broken_file
 from fixer import propose_fix
 from verify import check_fix
 from pr import open_pr
-from guard import check_patch
 
 class State(TypedDict):
     log: str
@@ -13,23 +13,25 @@ class State(TypedDict):
     code: str
     passed: bool
     attempts: int
+    project: str
 
 def locate(s):
-    file = find_broken_file(s["log"])
+    file = find_broken_file(s["log"], s["project"])
     print("Broken file:", file)
     return {"file": file}
 
 def fix(s):
-    code = propose_fix(s["log"], file=f"demo/{s['file']}")
+    code = propose_fix(s["log"], file=f"{s['project']}/{s['file']}")
     return {"code": code, "attempts": s["attempts"] + 1}
 
 def verify(s):
+    path = f"{s['project']}/{s['file']}"
     try:
-        check_patch(s["code"], f"demo/{s['file']}")
+        check_patch(s["code"], path)
     except (ValueError, SyntaxError) as e:
         print("Patch rejected:", e)
         return {"passed": False, "log": f"{s['log']}\nPATCH REJECTED: {e}"}
-    ok, out = check_fix(s["code"], filename=s["file"])
+    ok, out = check_fix(s["code"], project=s["project"], filename=s["file"])
     return {"passed": ok, "log": f"{out}\nPREVIOUS ATTEMPT:\n{s['code']}"}
 
 def route(s):
@@ -48,7 +50,7 @@ app = g.compile()
 if __name__ == "__main__":
     passed, log = run_tests()
     if not passed:
-        r = app.invoke({"log": log, "file": "", "code": "", "passed": False, "attempts": 0})
+        r = app.invoke({"log": log, "file": "", "code": "", "passed": False, "attempts": 0,"project": "demo"})
         print("Fixed" if r["passed"] else "Gave up", "after", r["attempts"], "attempt(s)")
         if r["passed"]:
             print(open_pr(r["code"], path=f"demo/{r['file']}"))
