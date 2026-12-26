@@ -10,13 +10,14 @@ def propose_fix(log, file="demo/calculator.py"):
     code = Path(file).read_text()
     prompt = ("Fix the bug. Reply with only the full corrected file.\n\n"
               f"CODE:\n{code}\nTEST LOG:\n{log}")
-    client = genai.Client()
+    client = genai.Client(http_options={"timeout": 60000})  # 60 seconds
     for wait in (10, 30, 60, None):
         try:
-            r = client.models.generate_content(model="gemini-3.8-flash", contents=prompt)
+            r = client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt)
             break
         except Exception as e:
-            if wait is None or "503" not in str(e):
+            print(f"Gemini error: {type(e).__name__}: {str(e)[:150]}")
+            if wait is None or "429" in str(e):
                 raise
             time.sleep(wait)
     text = r.text.strip().removeprefix("```python").removeprefix("```")
