@@ -1,0 +1,26 @@
+name: Self-healing CI
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["demo/**"]
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  heal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - run: docker build -t ci-sandbox sandbox
+      - run: |
+          git config user.name "ci-agent"
+          git config user.email "ci-agent@users.noreply.github.com"
+          python agent.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
